@@ -66,7 +66,7 @@ services:
 
   readmoo:
     container_name: bookorbit-readmoo-provider
-    image: ghcr.io/x6ufeng/bookorbit-readmoo-provider:0.2.1
+    image: ghcr.io/x6ufeng/bookorbit-readmoo-provider:0.3.0
     restart: unless-stopped
     read_only: true
     security_opt:
@@ -76,3 +76,21 @@ services:
       AUTH_TOKEN: ${READMOO_AUTH_TOKEN:-}
       # 请求 Readmoo API 的最小间隔（毫秒），默认 150
       MIN_INTERVAL_MS: ${READMOO_MIN_INTERVAL_MS:-150}
+      # 停售书（「銷售結束」）自动兜底搜索：使用同网络 SearXNG，无需任何 API Key
+      SEARXNG_URL: http://searxng:8080
+      # 若不想跑 SearXNG 容器，也可以二选一改填免费 API Key：
+      # TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      # BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+
+  searxng:
+    container_name: bookorbit-searxng
+    image: docker.io/searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_BASE_URL: http://searxng:8080/
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID

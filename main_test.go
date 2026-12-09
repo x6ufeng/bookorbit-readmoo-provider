@@ -259,3 +259,62 @@ func TestHTTPContract(t *testing.T) {
 		t.Fatalf("/book unknown status = %d, want 404", rec.Code)
 	}
 }
+
+func TestSuspendedBookFallbackViaSearXNGHTML(t *testing.T) {
+	// Mock SearXNG where JSON returns 403 (default settings.yml) and HTML returns the suspended book link.
+	searx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("format") == "json" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<article><a href="https://readmoo.com/book/210202700000101">無名之子 - Readmoo</a></article>`))
+	}))
+	defer searx.Close()
+
+	// Mock Readmoo where v2 search hides suspended book 210202700000101, but v3 detail returns it.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v2/books":
+			if r.URL.Query().Get("keyword") == "9786269501946" {
+				_, _ = w.Write([]byte(`{"total":0,"data":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"total":1,"data":[{"id":"210276563000101","type":"book","title":"迷霧之子：謎金","author":"布蘭登．山德森"}]}`))
+		case "/store/v3/books/210202700000101":
+			_, _ = w.Write([]byte(`{"data":{"id":"210202700000101","type":"books","attributes":{"title":"無名之子","author":"布蘭登．山德森","isbn":"9786269501946","product_type":"book","language":"chi"}}}`))
+		case "/store/v3/books/210276563000101":
+			_, _ = w.Write([]byte(`{"data":{"id":"210276563000101","type":"books","attributes":{"title":"迷霧之子：謎金","author":"布蘭登．山德森","product_type":"book","language":"chi"}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	src := &readmooSource{
+		apiBase:   upstream.URL,
+		clientID:  "test",
+		userAgent: "test",
+		client:    upstream.Client(),
+		fallbacks: []fallbackFinder{
+			&searxngFinder{baseURL: searx.URL, client: searx.Client()},
+		},
+	}
+	handler := newHandler(src)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?query=%E7%84%A1%E5%90%8D%E4%B9%8B%E5%AD%90&isbn=9786269501946&limit=5", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Matches []BookMetadata `json:"matches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(out.Matches) == 0 || out.Matches[0].ProviderID != "210202700000101" || out.Matches[0].Title != "無名之子" {
+		t.Fatalf("expected suspended book 無名之子 first, got %+v", out.Matches)
+	}
+}

@@ -25,6 +25,9 @@
 | `AUTH_TOKEN` | 空 | 可选，设置后请求 `/search` 与 `/book/{id}` 需携带相同的 `Authorization` 请求头 |
 | `MIN_INTERVAL_MS` | `150` | 请求 Readmoo 上游 API 的最小间隔（毫秒） |
 | `READMOO_CLIENT_ID` | 内置公开 client_id | 可选，自定义 Readmoo API `client_id` |
+| `SEARXNG_URL` | 空 | 可选（推荐），填内网 SearXNG 地址（如 `http://searxng:8080`），当 Readmoo 官方搜索搜不到「銷售結束」停售书时自动兜底查找并跳转拉取完整详情（支持 JSON 与默认 HTML，免改 SearXNG 配置） |
+| `TAVILY_API_KEY` | 空 | 可选，使用 Tavily Search API 作为停售书自动兜底（免额 1000 次/月） |
+| `BRAVE_API_KEY` | 空 | 可选，使用 Brave Search API 作为停售书自动兜底 |
 
 ## 在 Dockge 上部署
 

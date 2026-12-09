@@ -84,6 +84,7 @@ type readmooSource struct {
 	userAgent   string
 	client      *http.Client
 	minInterval time.Duration
+	fallbacks   []fallbackFinder
 
 	paceMu   sync.Mutex
 	lastCall time.Time
@@ -109,6 +110,7 @@ func newReadmooSourceFromEnv() *readmooSource {
 		clientID:    clientID,
 		userAgent:   defaultUA,
 		minInterval: minInterval,
+		fallbacks:   newFallbackFindersFromEnv(),
 		client: &http.Client{
 			Timeout: 12 * time.Second,
 		},
@@ -337,8 +339,12 @@ func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, er
 		limit = 50
 	}
 
-	var items []v2Book
-	for _, kw := range keywords {
+	var (
+		items      []v2Book
+		isbnMissed bool
+		cleanedISBN = cleanISBN(q.ISBN)
+	)
+	for i, kw := range keywords {
 		found, err := s.searchV2(ctx, kw, limit)
 		if err != nil {
 			return nil, err
@@ -347,8 +353,49 @@ func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, er
 			items = found
 			break
 		}
+		if i == 0 && cleanedISBN != "" && kw == cleanedISBN {
+			isbnMissed = true
+		}
 	}
-	if len(items) == 0 {
+
+	// If Readmoo's store search missed (e.g. a suspended / 銷售結束 book), optionally discover
+	// Readmoo book IDs via configured external search fallback (SearXNG / Tavily / Brave)
+	// and hydrate them through Readmoo's official v3 detail endpoint.
+	var fallbackBooks []BookMetadata
+	needFallback := len(s.fallbacks) > 0 && (isbnMissed || len(items) == 0 || (q.Title != "" && !hasTitleMatch(items, q.Title)))
+	if needFallback {
+		fbIDs := s.searchFallbackIDs(ctx, q, min(limit, 5))
+		existing := map[string]bool{}
+		for _, it := range items {
+			existing[strings.TrimSpace(it.ID)] = true
+		}
+		for _, id := range fbIDs {
+			if existing[id] {
+				continue
+			}
+			book, err := s.Lookup(ctx, id)
+			if err != nil {
+				var limited *RateLimitedError
+				if errors.As(err, &limited) {
+					return nil, limited
+				}
+				continue
+			}
+			if book != nil && book.ProviderID != "" && book.Title != "" {
+				fallbackBooks = append(fallbackBooks, *book)
+				existing[book.ProviderID] = true
+			}
+		}
+		if cleanedISBN != "" && len(fallbackBooks) > 1 {
+			sort.SliceStable(fallbackBooks, func(i, j int) bool {
+				mi := fallbackBooks[i].ISBN13 == cleanedISBN || fallbackBooks[i].ISBN10 == cleanedISBN
+				mj := fallbackBooks[j].ISBN13 == cleanedISBN || fallbackBooks[j].ISBN10 == cleanedISBN
+				return mi && !mj
+			})
+		}
+	}
+
+	if len(items) == 0 && len(fallbackBooks) == 0 {
 		return []BookMetadata{}, nil
 	}
 
@@ -411,12 +458,23 @@ func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, er
 		return nil, rateErr
 	}
 
-	// Filter out any malformed records missing required fields.
-	clean := make([]BookMetadata, 0, len(results))
-	for _, r := range results {
-		if r.ProviderID != "" && r.Title != "" {
+	// Filter out any malformed records missing required fields, putting fallback matches first.
+	clean := make([]BookMetadata, 0, len(fallbackBooks)+len(results))
+	seenOut := map[string]bool{}
+	for _, r := range fallbackBooks {
+		if r.ProviderID != "" && r.Title != "" && !seenOut[r.ProviderID] {
+			seenOut[r.ProviderID] = true
 			clean = append(clean, r)
 		}
+	}
+	for _, r := range results {
+		if r.ProviderID != "" && r.Title != "" && !seenOut[r.ProviderID] {
+			seenOut[r.ProviderID] = true
+			clean = append(clean, r)
+		}
+	}
+	if len(clean) > limit {
+		clean = clean[:limit]
 	}
 
 	// Prefer records matching the requested mediaType while keeping Readmoo's relevance order.
