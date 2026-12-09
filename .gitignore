@@ -1,0 +1,5 @@
+/provider
+*.exe
+*.test
+.DS_Store
+.env

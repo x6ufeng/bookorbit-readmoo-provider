@@ -1,0 +1,227 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestMapV3Book_Ebook(t *testing.T) {
+	raw := `{
+	  "data": {
+	    "type": "books",
+	    "id": "210394825000101",
+	    "attributes": {
+	      "title": "Node.js Fullstack 原理與實務【第四版】",
+	      "subtitle": "雲端技術與軟體思惟",
+	      "cover": {
+	        "large": {"href": "https://cdn.readmoo.com/cover/ll/jhhaqgh_460x580.jpg", "meta": {"width": 460}}
+	      },
+	      "author": "Jollen",
+	      "description": "<p>第一段內容<br />第二行</p><p>第二段 &amp; 結尾</p>",
+	      "isbn": "978-626-998330-8",
+	      "language": "chi",
+	      "main_subject": "程式設計",
+	      "product_type": "book",
+	      "publication_date": null,
+	      "available_at": "2025-06-17T16:00:00Z",
+	      "urls": {"webpage": "https://readmoo.com/book/210394825000101"},
+	      "count": {"unit": "pages", "amount": 320},
+	      "aggregate_rating": {"rating_value": 4.8, "rating_count": 42}
+	    },
+	    "relationships": {
+	      "publisher": {"data": {"type": "publishers", "id": "8977"}},
+	      "top_main_category": {"data": {"type": "categories", "id": "7"}},
+	      "categories": {"data": [{"type": "categories", "id": "166"}]},
+	      "contributors": {"data": [{"type": "contributors", "id": "7073", "meta": {"role": "A01"}}]}
+	    }
+	  },
+	  "included": [
+	    {"type": "publishers", "id": "8977", "attributes": {"name": "仕橙研策"}},
+	    {"type": "categories", "id": "166", "attributes": {"name": "網路\\程式設計"}},
+	    {"type": "contributors", "id": "7073", "attributes": {"name": "Jollen"}}
+	  ]
+	}`
+
+	var resp v3BookResponse
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := mapV3Book(resp.Data, resp.Included)
+
+	if got.ProviderID != "210394825000101" {
+		t.Errorf("ProviderID = %q", got.ProviderID)
+	}
+	if got.MediaType != "book" {
+		t.Errorf("MediaType = %q, want book", got.MediaType)
+	}
+	if got.ISBN13 != "9786269983308" {
+		t.Errorf("ISBN13 = %q", got.ISBN13)
+	}
+	if got.Publisher != "仕橙研策" {
+		t.Errorf("Publisher = %q", got.Publisher)
+	}
+	if got.LanguageCode != "zh" {
+		t.Errorf("LanguageCode = %q, want zh", got.LanguageCode)
+	}
+	if got.PublishedYear != "2025" || got.PublishedDate != "2025-06-18" {
+		t.Errorf("Published = %q / %q", got.PublishedYear, got.PublishedDate)
+	}
+	if got.Pages != 320 {
+		t.Errorf("Pages = %d, want 320", got.Pages)
+	}
+	if got.Rating == nil || *got.Rating != 4.8 || got.RatingCount == nil || *got.RatingCount != 42 {
+		t.Errorf("Rating = %v / %v", got.Rating, got.RatingCount)
+	}
+	if !strings.Contains(got.Description, "第一段內容\n第二行") || !strings.Contains(got.Description, "第二段 & 結尾") {
+		t.Errorf("Description = %q", got.Description)
+	}
+	if len(got.Genres) != 2 || got.Genres[0] != "網路" || got.Genres[1] != "程式設計" {
+		t.Errorf("Genres = %v", got.Genres)
+	}
+}
+
+func TestMapV3Book_AudiobookAndComic(t *testing.T) {
+	audioRaw := `{
+	  "data": {
+	    "type": "books",
+	    "id": "290397993000101",
+	    "attributes": {
+	      "title": "【有声书】背着天空旅行",
+	      "language": "chn",
+	      "product_type": "audiobook",
+	      "publication_date": "2025-07-03T16:00:00Z",
+	      "count": {"unit": "seconds", "amount": 5350}
+	    },
+	    "relationships": {
+	      "contributors": {"data": [
+	        {"type": "contributors", "id": "1", "meta": {"role": "A01"}},
+	        {"type": "contributors", "id": "2", "meta": {"role": "E07"}}
+	      ]}
+	    }
+	  },
+	  "included": [
+	    {"type": "contributors", "id": "1", "attributes": {"name": "谭锦霞"}},
+	    {"type": "contributors", "id": "2", "attributes": {"name": "伴鹤行"}}
+	  ]
+	}`
+	var resp v3BookResponse
+	if err := json.Unmarshal([]byte(audioRaw), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := mapV3Book(resp.Data, resp.Included)
+	if got.MediaType != "audiobook" {
+		t.Errorf("MediaType = %q, want audiobook", got.MediaType)
+	}
+	if got.Duration != 5350 {
+		t.Errorf("Duration = %d, want 5350", got.Duration)
+	}
+	if len(got.Authors) != 1 || got.Authors[0] != "谭锦霞" {
+		t.Errorf("Authors = %v", got.Authors)
+	}
+	if len(got.Narrators) != 1 || got.Narrators[0] != "伴鹤行" {
+		t.Errorf("Narrators = %v", got.Narrators)
+	}
+
+	comicRaw := `{
+	  "data": {
+	    "type": "books",
+	    "id": "210176828000101",
+	    "attributes": {"title": "進擊的巨人 (32)", "product_type": "book"},
+	    "relationships": {"top_main_category": {"data": {"type": "categories", "id": "111"}}}
+	  }
+	}`
+	var comicResp v3BookResponse
+	if err := json.Unmarshal([]byte(comicRaw), &comicResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	comic := mapV3Book(comicResp.Data, comicResp.Included)
+	if comic.MediaType != "comic" {
+		t.Errorf("comic MediaType = %q, want comic", comic.MediaType)
+	}
+}
+
+func TestHTTPContract(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v2/books":
+			kw := r.URL.Query().Get("keyword")
+			if kw == "rate-limit" {
+				w.Header().Set("Retry-After", "12")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			if kw == "三體" {
+				_, _ = w.Write([]byte(`{"total":1,"data":[{"id":"210326890000101","type":"book","title":"寫給地球人的《三體》說明書","author":"齊銳","publisher":"楓樹林"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"total":0,"data":[]}`))
+		case r.URL.Path == "/store/v3/books/210326890000101":
+			_, _ = w.Write([]byte(`{"data":{"id":"210326890000101","type":"books","attributes":{"title":"寫給地球人的《三體》說明書","author":"齊銳","product_type":"book","language":"chi","isbn":"9786267452387"}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"errors":[{"status":"404"}]}`))
+		}
+	}))
+	defer upstream.Close()
+
+	src := &readmooSource{
+		apiBase:   upstream.URL,
+		clientID:  "test-client",
+		userAgent: "test-agent",
+		client:    upstream.Client(),
+	}
+	handler := newHandler(src)
+
+	// 1. /provider/info
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/provider/info", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/provider/info status = %d", rec.Code)
+	}
+
+	// 2. /search missing query -> 400
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("/search empty status = %d, want 400", rec.Code)
+	}
+
+	// 3. /search hit
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?query=%E4%B8%89%E9%AB%94&limit=3", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/search hit status = %d", rec.Code)
+	}
+	var searchOut struct {
+		Matches []BookMetadata `json:"matches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchOut); err != nil {
+		t.Fatalf("decode search: %v", err)
+	}
+	if len(searchOut.Matches) != 1 || searchOut.Matches[0].ISBN13 != "9786267452387" {
+		t.Fatalf("unexpected matches: %+v", searchOut.Matches)
+	}
+
+	// 4. /search 429 passthrough
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?query=rate-limit", nil))
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "12" {
+		t.Fatalf("429 check failed: status=%d retry=%q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+
+	// 5. /book/{id} hit and 404
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/book/210326890000101", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/book hit status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/book/conformance-unknown-id", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/book unknown status = %d, want 404", rec.Code)
+	}
+}
