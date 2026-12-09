@@ -260,6 +260,7 @@ type v3BookAttrs struct {
 		RatingValue float64 `json:"rating_value"`
 		RatingCount int     `json:"rating_count"`
 	} `json:"aggregate_rating"`
+	InInstallment bool `json:"in_installment"`
 }
 
 type v3RelRef struct {
@@ -292,6 +293,23 @@ type v3Included struct {
 	Attributes struct {
 		Name string `json:"name"`
 	} `json:"attributes"`
+}
+
+type v3InstallmentsResponse struct {
+	Data []struct {
+		ID         string `json:"id"`
+		Attributes struct {
+			Title string `json:"title"`
+			Total int    `json:"total"`
+		} `json:"attributes"`
+		Relationships struct {
+			Books struct {
+				Data []struct {
+					ID string `json:"id"`
+				} `json:"data"`
+			} `json:"books"`
+		} `json:"relationships"`
+	} `json:"data"`
 }
 
 func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, error) {
@@ -454,7 +472,65 @@ func (s *readmooSource) Lookup(ctx context.Context, id string) (*BookMetadata, e
 	}
 
 	meta := mapV3Book(payload.Data, payload.Included)
+	if payload.Data.Attributes.InInstallment {
+		series, err := s.fetchInstallments(ctx, payload.Data.ID)
+		if err != nil {
+			var limited *RateLimitedError
+			if errors.As(err, &limited) {
+				return nil, limited
+			}
+		} else if len(series) > 0 {
+			meta.Series = series
+		}
+	}
 	return &meta, nil
+}
+
+func (s *readmooSource) fetchInstallments(ctx context.Context, bookID string) ([]Series, error) {
+	params := url.Values{}
+	params.Set("client_id", s.clientID)
+
+	endpoint := fmt.Sprintf("%s/store/v3/books/%s/installments?%s", s.apiBase, url.PathEscape(bookID), params.Encode())
+	status, body, _, err := s.doGet(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, nil
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("readmoo v3 installments returned HTTP %d", status)
+	}
+
+	var payload v3InstallmentsResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("decode readmoo v3 installments: %w", err)
+	}
+
+	var out []Series
+	seen := map[string]bool{}
+	for _, inst := range payload.Data {
+		name := strings.TrimSpace(inst.Attributes.Title)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+
+		// Readmoo orders installment books newest-first (last volume at index 0, first volume at the end).
+		var seq string
+		books := inst.Relationships.Books.Data
+		for idx, b := range books {
+			if strings.TrimSpace(b.ID) == bookID {
+				seq = strconv.Itoa(len(books) - idx)
+				break
+			}
+		}
+		out = append(out, Series{
+			Series:   name,
+			Sequence: seq,
+		})
+	}
+	return out, nil
 }
 
 func buildSearchKeywords(q Query) []string {

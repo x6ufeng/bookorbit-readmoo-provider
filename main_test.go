@@ -160,7 +160,9 @@ func TestHTTPContract(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"total":0,"data":[]}`))
 		case r.URL.Path == "/store/v3/books/210326890000101":
-			_, _ = w.Write([]byte(`{"data":{"id":"210326890000101","type":"books","attributes":{"title":"寫給地球人的《三體》說明書","author":"齊銳","product_type":"book","language":"chi","isbn":"9786267452387"}}}`))
+			_, _ = w.Write([]byte(`{"data":{"id":"210326890000101","type":"books","attributes":{"title":"寫給地球人的《三體》說明書","author":"齊銳","product_type":"book","language":"chi","isbn":"9786267452387","in_installment":true}}}`))
+		case r.URL.Path == "/store/v3/books/210326890000101/installments":
+			_, _ = w.Write([]byte(`{"data":[{"id":"931","attributes":{"title":"三體解讀系列","total":3},"relationships":{"books":{"data":[{"id":"999"},{"id":"210326890000101"},{"id":"111"}]}}}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"errors":[{"status":"404"}]}`))
@@ -204,6 +206,9 @@ func TestHTTPContract(t *testing.T) {
 	}
 	if len(searchOut.Matches) != 1 || searchOut.Matches[0].ISBN13 != "9786267452387" {
 		t.Fatalf("unexpected matches: %+v", searchOut.Matches)
+	}
+	if len(searchOut.Matches[0].Series) != 1 || searchOut.Matches[0].Series[0].Series != "三體解讀系列" || searchOut.Matches[0].Series[0].Sequence != "2" {
+		t.Fatalf("unexpected series: %+v", searchOut.Matches[0].Series)
 	}
 
 	// 4. /search 429 passthrough

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func info() map[string]any {
 	return map[string]any{
@@ -39,6 +39,8 @@ func info() map[string]any {
 			"pageCount",
 			"duration",
 			"communityRating",
+			"seriesName",
+			"seriesIndex",
 			"genres",
 		},
 		"bookUrlTemplate":        "https://readmoo.com/book/{id}",
