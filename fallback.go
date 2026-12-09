@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,7 +46,7 @@ func extractBookIDsFromText(text string, limit int) []string {
 }
 
 func newFallbackFindersFromEnv() []fallbackFinder {
-	client := &http.Client{Timeout: 6 * time.Second}
+	client := &http.Client{Timeout: 8 * time.Second}
 	var finders []fallbackFinder
 
 	if raw := strings.TrimRight(strings.TrimSpace(os.Getenv("SEARXNG_URL")), "/"); raw != "" {
@@ -277,6 +278,11 @@ func (f *braveFinder) FindBookIDs(ctx context.Context, searchQuery string, limit
 	return ids, nil
 }
 
+func cleanSearchTerms(raw string) string {
+	s := reNonWord.ReplaceAllString(raw, " ")
+	return strings.TrimSpace(reSpaces.ReplaceAllString(s, " "))
+}
+
 func buildFallbackQueries(q Query) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -287,14 +293,18 @@ func buildFallbackQueries(q Query) []string {
 			out = append(out, s)
 		}
 	}
+	// Do NOT wrap CJK titles in exact quotes: Simplified vs Traditional titles and punctuation
+	// differences (e.g. 审判者传奇2：炽焰 vs 審判者傳奇2：熾焰) fail exact-phrase search.
 	if isbn := cleanISBN(q.ISBN); isbn != "" {
 		add("site:readmoo.com/book " + isbn)
 	}
-	if q.Title != "" && q.Author != "" {
-		add(fmt.Sprintf(`site:readmoo.com/book "%s" %s`, q.Title, q.Author))
+	title := cleanSearchTerms(q.Title)
+	author := cleanSearchTerms(q.Author)
+	if title != "" && author != "" {
+		add("site:readmoo.com/book " + title + " " + author)
 	}
-	if q.Title != "" {
-		add(fmt.Sprintf(`site:readmoo.com/book "%s"`, q.Title))
+	if title != "" {
+		add("site:readmoo.com/book " + title)
 	}
 	return out
 }
@@ -308,20 +318,45 @@ func (s *readmooSource) searchFallbackIDs(ctx context.Context, q Query, limit in
 		return nil
 	}
 
-	fbCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	fbCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 
+	// Run all fallback queries concurrently against the first finder that returns results,
+	// preserving priority order (ISBN match -> Title+Author -> Title).
 	for _, finder := range s.fallbacks {
-		for _, sq := range queries {
-			ids, err := finder.FindBookIDs(fbCtx, sq, limit)
-			if err != nil {
-				log.Printf("fallback %s failed: %v", finder.Name(), err)
-				break
-			}
-			if len(ids) > 0 {
-				return ids
+		perQuery := make([][]string, len(queries))
+		var wg sync.WaitGroup
+		for i, sq := range queries {
+			wg.Add(1)
+			go func(idx int, queryStr string) {
+				defer wg.Done()
+				ids, err := finder.FindBookIDs(fbCtx, queryStr, limit)
+				if err != nil {
+					log.Printf("fallback %s failed: %v", finder.Name(), err)
+					return
+				}
+				perQuery[idx] = ids
+			}(i, sq)
+		}
+		wg.Wait()
+
+		var merged []string
+		seen := map[string]bool{}
+		for _, ids := range perQuery {
+			for _, id := range ids {
+				if !seen[id] {
+					seen[id] = true
+					merged = append(merged, id)
+					if limit > 0 && len(merged) >= limit {
+						return merged
+					}
+				}
 			}
 		}
+		if len(merged) > 0 {
+			return merged
+		}
+		log.Printf("fallback %s returned 0 book ids", finder.Name())
 	}
 	return nil
 }

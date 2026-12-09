@@ -399,6 +399,14 @@ func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, er
 		return []BookMetadata{}, nil
 	}
 
+	// If fallback already found an exact ISBN match (e.g. a suspended book), return fallback
+	// results immediately without spending extra time hydrating unrelated v2 matches.
+	if cleanedISBN != "" && len(fallbackBooks) > 0 {
+		if fallbackBooks[0].ISBN13 == cleanedISBN || fallbackBooks[0].ISBN10 == cleanedISBN {
+			return fallbackBooks, nil
+		}
+	}
+
 	if len(items) > limit {
 		items = items[:limit]
 	}
