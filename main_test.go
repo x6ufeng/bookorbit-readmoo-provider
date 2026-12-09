@@ -218,7 +218,36 @@ func TestHTTPContract(t *testing.T) {
 		t.Fatalf("429 check failed: status=%d retry=%q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 
-	// 5. /book/{id} hit and 404
+	// 5. /search direct Readmoo URL & 15-digit ID (works for suspended/off-shelf books)
+	for _, direct := range []string{
+		"210326890000101",
+		"https://readmoo.com/book/210326890000101?ref=search",
+		"readmoo.com/book/210326890000101",
+	} {
+		rec = httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/search", nil)
+		q := req.URL.Query()
+		q.Set("query", direct)
+		req.URL.RawQuery = q.Encode()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("direct search %q status = %d", direct, rec.Code)
+		}
+		var out struct {
+			Matches []BookMetadata `json:"matches"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode direct search: %v", err)
+		}
+		if len(out.Matches) != 1 || out.Matches[0].ProviderID != "210326890000101" {
+			t.Fatalf("direct search %q unexpected matches: %+v", direct, out.Matches)
+		}
+	}
+	if id := extractDirectBookID("9786269501946"); id != "" {
+		t.Fatalf("ISBN-13 should not match Readmoo ID, got %q", id)
+	}
+
+	// 6. /book/{id} hit and 404
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/book/210326890000101", nil))
 	if rec.Code != http.StatusOK {

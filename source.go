@@ -313,6 +313,17 @@ type v3InstallmentsResponse struct {
 }
 
 func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, error) {
+	if directID := extractDirectBookID(q.Title); directID != "" {
+		book, err := s.Lookup(ctx, directID)
+		if err != nil {
+			return nil, err
+		}
+		if book == nil {
+			return []BookMetadata{}, nil
+		}
+		return []BookMetadata{*book}, nil
+	}
+
 	keywords := buildSearchKeywords(q)
 	if len(keywords) == 0 {
 		return []BookMetadata{}, nil
@@ -773,12 +784,28 @@ func parseDate(raw string) (year, date string) {
 }
 
 var (
-	reFourDigits   = regexp.MustCompile(`^\d{4}$`)
-	reBlockEnd     = regexp.MustCompile(`(?i)<\s*(br\s*/?|/\s*p|/\s*div|/\s*li|/\s*h[1-6])\s*>`)
-	reHTMLTags     = regexp.MustCompile(`<[^>]+>`)
-	reMultiNewline = regexp.MustCompile(`\n{3,}`)
-	reSpaces       = regexp.MustCompile(`[ \t\f\r]+`)
+	reFourDigits     = regexp.MustCompile(`^\d{4}$`)
+	reReadmooBookURL = regexp.MustCompile(`(?i)^(?:https?://)?(?:(?:www|m)\.)?readmoo\.com/book/(\d+)(?:[/?#].*)?$`)
+	reReadmooBookID  = regexp.MustCompile(`^\d{15}$`)
+	reBlockEnd       = regexp.MustCompile(`(?i)<\s*(br\s*/?|/\s*p|/\s*div|/\s*li|/\s*h[1-6])\s*>`)
+	reHTMLTags       = regexp.MustCompile(`<[^>]+>`)
+	reMultiNewline   = regexp.MustCompile(`\n{3,}`)
+	reSpaces         = regexp.MustCompile(`[ \t\f\r]+`)
 )
+
+func extractDirectBookID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if m := reReadmooBookURL.FindStringSubmatch(s); len(m) == 2 {
+		return m[1]
+	}
+	if reReadmooBookID.MatchString(s) {
+		return s
+	}
+	return ""
+}
 
 func htmlToPlainText(raw string) string {
 	if strings.TrimSpace(raw) == "" {
