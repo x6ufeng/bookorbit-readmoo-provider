@@ -247,6 +247,22 @@ func TestHTTPContract(t *testing.T) {
 		t.Fatalf("ISBN-13 should not match Readmoo ID, got %q", id)
 	}
 
+	// 5b. /search direct 15-digit Readmoo ID in isbn param (bypasses BookOrbit's title filter)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?isbn=210326890000101", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("direct isbn-id search status = %d", rec.Code)
+	}
+	var isbnDirectOut struct {
+		Matches []BookMetadata `json:"matches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &isbnDirectOut); err != nil {
+		t.Fatalf("decode direct isbn-id search: %v", err)
+	}
+	if len(isbnDirectOut.Matches) != 1 || isbnDirectOut.Matches[0].ProviderID != "210326890000101" {
+		t.Fatalf("direct isbn-id unexpected matches: %+v", isbnDirectOut.Matches)
+	}
+
 	// 6. /book/{id} hit and 404
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/book/210326890000101", nil))

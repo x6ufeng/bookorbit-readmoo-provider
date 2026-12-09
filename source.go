@@ -315,7 +315,11 @@ type v3InstallmentsResponse struct {
 }
 
 func (s *readmooSource) Search(ctx context.Context, q Query) ([]BookMetadata, error) {
-	if directID := extractDirectBookID(q.Title); directID != "" {
+	directID := extractDirectBookID(q.Title)
+	if directID == "" {
+		directID = extractDirectBookID(q.ISBN)
+	}
+	if directID != "" {
 		book, err := s.Lookup(ctx, directID)
 		if err != nil {
 			return nil, err
